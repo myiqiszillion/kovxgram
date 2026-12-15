@@ -1907,6 +1907,24 @@ BlockPart DetailsFiller::makeInfo() {
 			SetupAboutPeerIdDrag(about.text, _peer);
 		}
 	}
+	if (!_topic) {
+		const auto idText = _peer->isChannel()
+			? (u"-100"_q + QString::number(peerToChannel(_peer->id).bare))
+			: _peer->isChat()
+			? (u"-"_q + QString::number(peerToChat(_peer->id).bare))
+			: QString::number(peerToUser(_peer->id).bare);
+		const auto idLine = addInfoOneLine(
+			rpl::single(u"ID"_q),
+			rpl::single(tr::link(
+				TextWithEntities{ idText },
+				u"internal:kovx_copy_id"_q)),
+			u"Copy ID"_q);
+		const auto show = _controller->uiShow();
+		idLine.text->overrideLinkClickHandler([=] {
+			TextUtilities::SetClipboardText({ idText });
+			show->showToast(u"ID copied: %1"_q.arg(idText));
+		});
+	}
 	raw->toggleOn(tracker.atLeastOneShownValue());
 	raw->finishAnimating();
 

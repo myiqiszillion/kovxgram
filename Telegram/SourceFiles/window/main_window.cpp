@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/crc32hash.h"
 #include "base/options.h"
 #include "core/application.h"
+#include "core/kovx_settings.h"
 #include "core/sandbox.h"
 #include "core/shortcuts.h"
 #include "core/update_channel.h"
@@ -609,6 +610,8 @@ void MainWindow::handleStateChanged(Qt::WindowState state) {
 		}
 	} else if (state != Qt::WindowMinimized) {
 		_ownPosition.maximized = (state == Qt::WindowMaximized) ? 1 : 0;
+	} else if (Kovx::AutoTrimRam()) {
+		Kovx::TrimMemoryNow();
 	}
 	stateChangedHook(state);
 	updateControlsGeometry();

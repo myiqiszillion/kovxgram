@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/click_handler_types.h"
 #include "core/core_settings.h"
+#include "core/kovx_settings.h"
 #include "core/shortcuts.h"
 #include "core/ui_integration.h"
 #include "data/components/ephemeral_messages.h"
@@ -5346,6 +5347,7 @@ void ComposeControls::initAutoTranslateToggle() {
 
 	const auto refreshButton = [=] {
 		const auto enabled = Ui::GetCustomAutoTranslateOutgoing();
+		const auto ghost = Kovx::GhostMode();
 		const auto badge = Ui::GetCustomOutgoingTargetLangBadge();
 		const auto langName = Ui::GetCustomOutgoingTargetLangName();
 		const auto h = _st.attach.height;
@@ -5356,11 +5358,16 @@ void ComposeControls::initAutoTranslateToggle() {
 		if (sizeChanged) {
 			btn->resize(w, h);
 		}
+		const auto ghostText = ghost
+			? u"Ghost Mode: ON (Stealth)"_q
+			: u"Ghost Mode: OFF"_q;
 		btn->setToolTip(enabled
-			? u"KovxGram • Always Translate My Messages: ON (%1)\n"
-			  "Left-click to turn OFF • Right-click for language & engine"_q.arg(langName)
-			: u"KovxGram • Always Translate My Messages: OFF\n"
-			  "Left-click to turn ON • Right-click for language & engine"_q);
+			? u"KovxGram • Always Translate: ON (%1) • %2\n"
+			  "Left-click: toggle translate • Right-click: KovxGram Quick Panel"_q
+				.arg(langName, ghostText)
+			: u"KovxGram • Always Translate: OFF • %1\n"
+			  "Left-click: toggle translate • Right-click: KovxGram Quick Panel"_q
+				.arg(ghostText));
 		btn->update();
 		if (sizeChanged && !_wrap->size().isEmpty()) {
 			updateControlsGeometry(_wrap->size());
@@ -5369,8 +5376,9 @@ void ComposeControls::initAutoTranslateToggle() {
 
 	rpl::combine(
 		Ui::CustomAutoTranslateOutgoingValue(),
-		Ui::CustomOutgoingTargetLangIndexValue()
-	) | rpl::on_next([=](bool, int) {
+		Ui::CustomOutgoingTargetLangIndexValue(),
+		Kovx::GhostModeValue()
+	) | rpl::on_next([=](bool, int, bool) {
 		refreshButton();
 	}, btn->lifetime());
 
@@ -5427,6 +5435,11 @@ void ComposeControls::initAutoTranslateToggle() {
 				iconY,
 				w,
 				over ? st::historyComposeIconFgOver->c : st::historyComposeIconFg->c);
+		}
+		if (Kovx::GhostMode()) {
+			p.setPen(Qt::NoPen);
+			p.setBrush(QColor(156, 108, 255));
+			p.drawEllipse(QPointF(w - 7.5, 11.5), 3.2, 3.2);
 		}
 	}, btn->lifetime());
 
@@ -5517,6 +5530,60 @@ void ComposeControls::showAutoTranslateMenu() {
 	_autoTranslateMenu->addAction(
 		u"Engine: %1"_q.arg(Ui::CustomTranslateEngineName(currentEngine)),
 		std::move(engineSubmenu));
+
+	_autoTranslateMenu->addSeparator();
+
+	const auto ghostOn = Kovx::GhostMode();
+	_autoTranslateMenu->addAction(
+		(ghostOn ? u"✓  "_q : u"    "_q) + u"Ghost Mode (No Read / Typing)"_q,
+		[=] {
+			const auto next = !ghostOn;
+			Kovx::SetGhostMode(next);
+			_show->showToast(next
+				? u"KovxGram • Ghost Mode: ON (Stealth)"_q
+				: u"KovxGram • Ghost Mode: OFF"_q);
+		});
+
+	const auto antiDeleteOn = Kovx::AntiDelete();
+	_autoTranslateMenu->addAction(
+		(antiDeleteOn ? u"✓  "_q : u"    "_q) + u"Anti-Delete (Keep Recalled)"_q,
+		[=] {
+			const auto next = !antiDeleteOn;
+			Kovx::SetAntiDelete(next);
+			_show->showToast(next
+				? u"KovxGram • Anti-Delete: ON"_q
+				: u"KovxGram • Anti-Delete: OFF"_q);
+		});
+
+	const auto exactSecOn = Kovx::ShowExactSeconds();
+	_autoTranslateMenu->addAction(
+		(exactSecOn ? u"✓  "_q : u"    "_q) + u"Exact Timestamps (HH:MM:SS)"_q,
+		[=] {
+			const auto next = !exactSecOn;
+			Kovx::SetShowExactSeconds(next);
+			_show->showToast(next
+				? u"KovxGram • Exact Timestamps: ON"_q
+				: u"KovxGram • Exact Timestamps: OFF"_q);
+		});
+
+	const auto autoRamOn = Kovx::AutoTrimRam();
+	_autoTranslateMenu->addAction(
+		(autoRamOn ? u"✓  "_q : u"    "_q) + u"Auto-Optimize RAM on Minimize"_q,
+		[=] {
+			Kovx::SetAutoTrimRam(!autoRamOn);
+		});
+
+	_autoTranslateMenu->addSeparator();
+
+	_autoTranslateMenu->addAction(
+		u"Optimize RAM Now"_q,
+		[=] {
+			const auto res = Kovx::TrimMemoryNow();
+			_show->showToast(
+				u"KovxGram • Freed %1 MB RAM (now %2 MB)"_q
+					.arg(QString::number(res.freedMb, 'f', 1))
+					.arg(QString::number(res.afterMb, 'f', 1)));
+		});
 
 	_autoTranslateMenu->setForcedOrigin(Ui::PanelAnimation::Origin::BottomRight);
 	_autoTranslateMenu->popup(

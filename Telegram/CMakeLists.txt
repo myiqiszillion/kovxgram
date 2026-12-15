@@ -708,6 +708,8 @@ PRIVATE
     core/core_screenshot_protection.h
     core/core_settings.cpp
     core/core_settings.h
+    core/kovx_settings.cpp
+    core/kovx_settings.h
     core/core_settings_proxy.cpp
     core/core_settings_proxy.h
     core/crash_report_window.cpp

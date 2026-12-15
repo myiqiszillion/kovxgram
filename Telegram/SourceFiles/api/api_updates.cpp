@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/emoji_interactions.h"
 #include "chat_helpers/stickers_dice_pack.h"
 #include "core/application.h"
+#include "core/kovx_settings.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
 #include "data/components/ephemeral_messages.h"
@@ -1507,7 +1508,17 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 
 	case mtpc_updateDeleteMessages: {
 		const auto &d = update.c_updateDeleteMessages();
-		_session->data().processNonChannelMessagesDeleted(d.vmessages().v);
+		if (Kovx::AntiDelete()) {
+			for (const auto &msgId : d.vmessages().v) {
+				if (const auto item = _session->data().nonChannelMessage(msgId.v)) {
+					Kovx::MarkDeletedMessage(item->fullId());
+					_session->data().requestItemViewRefresh(item);
+					_session->data().requestItemResize(item);
+				}
+			}
+		} else {
+			_session->data().processNonChannelMessagesDeleted(d.vmessages().v);
+		}
 	} break;
 
 	case mtpc_updateNewChannelMessage: {
@@ -1571,9 +1582,20 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 
 	case mtpc_updateDeleteChannelMessages: {
 		const auto &d = update.c_updateDeleteChannelMessages();
-		_session->data().processMessagesDeleted(
-			peerFromChannel(d.vchannel_id().v),
-			d.vmessages().v);
+		const auto peerId = peerFromChannel(d.vchannel_id().v);
+		if (Kovx::AntiDelete()) {
+			for (const auto &msgId : d.vmessages().v) {
+				if (const auto item = _session->data().message(peerId, msgId.v)) {
+					Kovx::MarkDeletedMessage(item->fullId());
+					_session->data().requestItemViewRefresh(item);
+					_session->data().requestItemResize(item);
+				}
+			}
+		} else {
+			_session->data().processMessagesDeleted(
+				peerId,
+				d.vmessages().v);
+		}
 	} break;
 
 	case mtpc_updatePinnedMessages: {
