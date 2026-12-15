@@ -75,14 +75,14 @@ jobs:
           nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
 
       - name: Cache ThirdParty
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: win-x64-third-party-${{ env.CACHE_KEY }}
           restore-keys: win-x64-third-party-
 
       - name: Cache Libraries (win64)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.LibrariesPath }}
           key: win-x64-libs-rel-${{ env.CACHE_KEY }}
