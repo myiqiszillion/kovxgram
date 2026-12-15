@@ -14,6 +14,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "lang/translate_custom_provider.h"
+#include "lang/translate_provider.h"
 #include "main/main_session.h"
 #include "spellcheck/platform/platform_language.h"
 
@@ -66,6 +68,7 @@ NewsTranslator::NewsTranslator(
 	Fn<void(FullMsgId)> refresh,
 	Fn<void()> missed)
 : _session(session)
+, _provider(Ui::CreateTranslateProvider(session))
 , _available(std::move(available))
 , _visible(std::move(visible))
 , _refresh(std::move(refresh))
@@ -73,9 +76,12 @@ NewsTranslator::NewsTranslator(
 , _api(&session->mtp()) {
 }
 
+NewsTranslator::~NewsTranslator() = default;
+
 void NewsTranslator::setRules(const Api::NewsForYouSettings &settings) {
 	++_generation;
 	_api.request(base::take(_requestId)).cancel();
+	_customRequestInFlight = false;
 	_to = settings.translateTo;
 	_skip.clear();
 	_misses.clear();
@@ -169,7 +175,7 @@ bool NewsTranslator::process(not_null<HistoryItem*> item) {
 }
 
 void NewsTranslator::flush() {
-	if (_requestId) {
+	if (_requestId || _customRequestInFlight) {
 		return;
 	}
 	const auto shown = [&](FullMsgId id) {
@@ -263,6 +269,40 @@ void NewsTranslator::request(
 	}
 	const auto generation = _generation;
 	const auto to = _to;
+	if (Ui::GetCustomTranslateEngine() != Ui::CustomTranslateEngine::Telegram) {
+		if (const auto targetLang = Api::NewsLanguageId(to)) {
+			auto reqs = std::vector<Ui::TranslateProviderRequest>();
+			reqs.reserve(sent.size());
+			for (const auto &post : sent) {
+				reqs.push_back(Ui::TranslateProviderRequest{
+					.text = post.source,
+				});
+			}
+			_customRequestInFlight = true;
+			auto results = std::make_shared<
+				std::vector<std::optional<TextWithEntities>>>(sent.size());
+			const auto weak = base::make_weak(this);
+			_provider->requestBatch(
+				std::move(reqs),
+				*targetLang,
+				[results](int index, Ui::TranslateProviderResult res) {
+					if (index >= 0 && index < int(results->size())) {
+						(*results)[index] = std::move(res.text);
+					}
+				},
+				[=, sent = std::move(sent)] {
+					if (!weak) {
+						return;
+					}
+					if (_generation == generation) {
+						_customRequestInFlight = false;
+						applyTexts(generation, to, sent, *results);
+						_missed();
+					}
+				});
+			return;
+		}
+	}
 	_requestId = _api.request(MTPfeed_TranslatePosts(
 		MTP_vector<MTPInputFeedPost>(std::move(posts)),
 		MTP_string(to)
@@ -299,6 +339,31 @@ void NewsTranslator::apply(
 			entry.translations[to] = Api::ParseTextWithEntities(
 				_session,
 				list[i]);
+		}
+		_refresh(post.id);
+	}
+}
+
+void NewsTranslator::applyTexts(
+		int generation,
+		const QString &to,
+		const std::vector<Sent> &sent,
+		const std::vector<std::optional<TextWithEntities>> &list) {
+	if (_generation != generation) {
+		return;
+	}
+	for (auto i = 0, count = int(sent.size()); i != count; ++i) {
+		const auto &post = sent[i];
+		const auto j = _entries.find(post.id);
+		if (j == end(_entries)
+			|| j->second.version != post.version
+			|| j->second.source != post.source) {
+			continue;
+		}
+		auto &entry = j->second;
+		entry.requested = -1;
+		if (i < int(list.size()) && list[i].has_value()) {
+			entry.translations[to] = *list[i];
 		}
 		_refresh(post.id);
 	}

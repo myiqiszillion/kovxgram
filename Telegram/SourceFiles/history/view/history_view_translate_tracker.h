@@ -52,6 +52,7 @@ private:
 	void trackTranslationDisabled();
 	void checkRecognized();
 	void checkRecognized(const std::vector<LanguageId> &skip);
+	void maybeAutoTranslate();
 	void applyLimit();
 	void requestSome();
 	void requestSomeRich(LanguageId to, PeerId peerId);
@@ -70,6 +71,7 @@ private:
 	int _limit = 0;
 	int _addedInBunch = -1;
 	bool _allLoaded = false;
+	bool _autoTriggered = false;
 
 	base::flat_map<not_null<HistoryItem*>, LanguageId> _switchTranslations;
 	base::flat_map<FullMsgId, ItemToRequest> _itemsToRequest;

@@ -1744,6 +1744,8 @@ PRIVATE
     lang/lang_numbers_animation.h
     lang/lang_translator.cpp
     lang/lang_translator.h
+    lang/translate_custom_provider.cpp
+    lang/translate_custom_provider.h
     lang/translate_mtproto_provider.cpp
     lang/translate_mtproto_provider.h
     lang/translate_provider.cpp
@@ -3180,7 +3182,7 @@ else()
         set(bundle_identifier "com.tdesktop.Telegram")
     endif()
     set(bundle_entitlements "Telegram.entitlements")
-    set(output_name "Telegram")
+    set(output_name "KovxGram")
 endif()
 
 if (CMAKE_GENERATOR STREQUAL Xcode)
@@ -3249,6 +3251,7 @@ if (MSVC)
     target_link_libraries(Telegram
     PRIVATE
         delayimp
+        dnsapi
     )
     target_link_options(Telegram
     PRIVATE

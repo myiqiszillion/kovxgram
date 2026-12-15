@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_cloud_manager.h"
 #include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
+#include "lang/translate_custom_provider.h"
 #include "main/main_session.h"
 #include "mainwidget.h"
 #include "platform/platform_translate_provider.h"
@@ -24,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "ui/accessible/ui_accessible_item.h"
 #include "ui/boxes/choose_language_box.h"
+#include "ui/boxes/single_choice_box.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/text/text_entity.h"
 #include "ui/text/text_options.h"
@@ -1607,38 +1609,87 @@ void LanguageBox::setupTop(not_null<Ui::VerticalLayout*> container) {
 		}
 	}
 
-	using namespace rpl::mappers;
-	auto premium = Data::AmPremiumValue(&_controller->session());
 	const auto translateChat = container->add(object_ptr<Ui::SettingsButton>(
 		container,
 		tr::lng_translate_settings_chat(),
-		st::settingsButtonNoIconLocked
-	))->toggleOn(rpl::merge(
-		rpl::combine(
-			Core::App().settings().translateChatEnabledValue(),
-			rpl::duplicate(premium),
-			_1 && _2),
-		_translateChatTurnOff.events()));
+		st::settingsButtonNoIcon
+	))->toggleOn(Core::App().settings().translateChatEnabledValue());
 	_translateChatsToggle = translateChat;
-	std::move(premium) | rpl::on_next([=](bool value) {
-		translateChat->setToggleLocked(!value);
-	}, translateChat->lifetime());
 
 	translateChat->toggledValue(
 	) | rpl::filter([=](bool checked) {
-		const auto premium = _controller->session().premium();
-		if (checked && !premium) {
-			ShowPremiumPreviewToBuy(
-				_controller,
-				PremiumFeature::RealTimeTranslation);
-			_translateChatTurnOff.fire(false);
-		}
-		return premium
-			&& (checked != Core::App().settings().translateChatEnabled());
+		return (checked != Core::App().settings().translateChatEnabled());
 	}) | rpl::on_next([=](bool checked) {
 		Core::App().settings().setTranslateChatEnabled(checked);
 		Core::App().saveSettingsDelayed();
 	}, translateChat->lifetime());
+
+	const auto autoStartWrap = container->add(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			container,
+			object_ptr<Ui::VerticalLayout>(container)));
+	autoStartWrap->toggle(
+		translateChat->toggled(),
+		anim::type::instant);
+	autoStartWrap->toggleOn(translateChat->toggledValue());
+	const auto autoStartButton = autoStartWrap->entity()->add(
+		object_ptr<Ui::SettingsButton>(
+			autoStartWrap->entity(),
+			rpl::single(u"Auto-translate foreign chats automatically"_q),
+			st::settingsButtonNoIcon)
+	)->toggleOn(Ui::CustomAutoTranslateImmediateValue());
+	autoStartButton->toggledValue(
+	) | rpl::filter([](bool checked) {
+		return (checked != Ui::GetCustomAutoTranslateImmediate());
+	}) | rpl::on_next([](bool checked) {
+		Ui::SetCustomAutoTranslateImmediate(checked);
+	}, autoStartButton->lifetime());
+
+	const auto autoOutgoingButton = container->add(
+		object_ptr<Ui::SettingsButton>(
+			container,
+			rpl::single(u"Always translate my outgoing messages"_q),
+			st::settingsButtonNoIcon)
+	)->toggleOn(Ui::CustomAutoTranslateOutgoingValue());
+	autoOutgoingButton->toggledValue(
+	) | rpl::filter([](bool checked) {
+		return (checked != Ui::GetCustomAutoTranslateOutgoing());
+	}) | rpl::on_next([](bool checked) {
+		Ui::SetCustomAutoTranslateOutgoing(checked);
+	}, autoOutgoingButton->lifetime());
+
+	const auto outgoingLangWrap = container->add(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			container,
+			object_ptr<Ui::VerticalLayout>(container)));
+	outgoingLangWrap->toggle(
+		autoOutgoingButton->toggled(),
+		anim::type::instant);
+	outgoingLangWrap->toggleOn(autoOutgoingButton->toggledValue());
+	const auto outgoingLangBtn = Settings::AddButtonWithLabel(
+		outgoingLangWrap->entity(),
+		rpl::single(u"Outgoing Translation Language"_q),
+		Ui::CustomOutgoingTargetLangIndexValue(
+		) | rpl::map([](int) {
+			return Ui::GetCustomOutgoingTargetLangName();
+		}),
+		st::settingsButtonNoIcon);
+	outgoingLangBtn->setClickedCallback([=] {
+		uiShow()->showBox(Box([=](not_null<Ui::GenericBox*> box) {
+			auto options = std::vector<QString>();
+			for (const auto &opt : Ui::CustomOutgoingLangOptions()) {
+				options.push_back(opt.displayName);
+			}
+			SingleChoiceBox(box, {
+				.title = rpl::single(u"Outgoing Translation Language"_q),
+				.options = options,
+				.initialSelection = Ui::GetCustomOutgoingTargetLangIndex(),
+				.callback = [=](int index) {
+					Ui::SetCustomOutgoingTargetLangIndex(index);
+				},
+			});
+		}));
+	});
 
 	using Languages = std::vector<LanguageId>;
 	const auto translateSkipWrap = container->add(
@@ -1646,12 +1697,40 @@ void LanguageBox::setupTop(not_null<Ui::VerticalLayout*> container) {
 			container,
 			object_ptr<Ui::VerticalLayout>(container)));
 	translateSkipWrap->toggle(
-		translateEnabled->toggled(),
+		translateEnabled->toggled() || translateChat->toggled(),
 		anim::type::normal);
 	translateSkipWrap->toggleOn(rpl::combine(
 		translateEnabled->toggledValue(),
 		translateChat->toggledValue(),
 		rpl::mappers::_1 || rpl::mappers::_2));
+	const auto translateEngine = Settings::AddButtonWithLabel(
+		translateSkipWrap->entity(),
+		rpl::single(u"Translation Engine"_q),
+		Ui::CustomTranslateEngineValue(
+		) | rpl::map([](Ui::CustomTranslateEngine engine) {
+			return Ui::CustomTranslateEngineName(engine);
+		}),
+		st::settingsButtonNoIcon);
+	translateEngine->setClickedCallback([=] {
+		uiShow()->showBox(Box([=](not_null<Ui::GenericBox*> box) {
+			const auto options = std::vector<QString>{
+				Ui::CustomTranslateEngineName(Ui::CustomTranslateEngine::Auto),
+				Ui::CustomTranslateEngineName(Ui::CustomTranslateEngine::Google),
+				Ui::CustomTranslateEngineName(Ui::CustomTranslateEngine::Microsoft),
+				Ui::CustomTranslateEngineName(Ui::CustomTranslateEngine::Yandex),
+				Ui::CustomTranslateEngineName(Ui::CustomTranslateEngine::Telegram),
+			};
+			SingleChoiceBox(box, {
+				.title = rpl::single(u"Translation Engine"_q),
+				.options = options,
+				.initialSelection = int(Ui::GetCustomTranslateEngine()),
+				.callback = [=](int index) {
+					Ui::SetCustomTranslateEngine(
+						static_cast<Ui::CustomTranslateEngine>(index));
+				},
+			});
+		}));
+	});
 	const auto translateSkip = Settings::AddButtonWithLabel(
 		translateSkipWrap->entity(),
 		tr::lng_translate_settings_choose(),

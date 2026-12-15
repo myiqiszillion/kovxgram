@@ -7,8 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/weak_ptr.h"
 #include "mtproto/sender.h"
 #include "spellcheck/spellcheck_types.h"
+
+#include <memory>
 
 class HistoryItem;
 
@@ -20,6 +23,10 @@ namespace Main {
 class Session;
 } // namespace Main
 
+namespace Ui {
+class TranslateProvider;
+} // namespace Ui
+
 namespace Dialogs {
 
 struct NewsTranslation {
@@ -28,7 +35,7 @@ struct NewsTranslation {
 	bool pending = false;
 };
 
-class NewsTranslator final {
+class NewsTranslator final : public base::has_weak_ptr {
 public:
 	NewsTranslator(
 		not_null<Main::Session*> session,
@@ -36,6 +43,7 @@ public:
 		Fn<bool(not_null<HistoryItem*>)> visible,
 		Fn<void(FullMsgId)> refresh,
 		Fn<void()> missed);
+	~NewsTranslator();
 
 	void setRules(const Api::NewsForYouSettings &settings);
 	[[nodiscard]] bool enabled() const;
@@ -73,8 +81,14 @@ private:
 		const QString &to,
 		const std::vector<Sent> &sent,
 		const QVector<MTPTextWithEntities> &list);
+	void applyTexts(
+		int generation,
+		const QString &to,
+		const std::vector<Sent> &sent,
+		const std::vector<std::optional<TextWithEntities>> &list);
 
 	const not_null<Main::Session*> _session;
+	const std::unique_ptr<Ui::TranslateProvider> _provider;
 	const Fn<bool(not_null<HistoryItem*>)> _available;
 	const Fn<bool(not_null<HistoryItem*>)> _visible;
 	const Fn<void(FullMsgId)> _refresh;
@@ -86,6 +100,7 @@ private:
 	std::deque<FullMsgId> _misses;
 	std::vector<FullMsgId> _held;
 	mtpRequestId _requestId = 0;
+	bool _customRequestInFlight = false;
 	int _generation = 0;
 
 };

@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "history/history_item.h"
+#include "lang/translate_custom_provider.h"
 #include "lang/translate_mtproto_provider.h"
 #include "lang/translate_url_provider.h"
 #include "platform/platform_translate_provider.h"
@@ -42,7 +43,7 @@ std::unique_ptr<TranslateProvider> CreateTranslateProvider(
 		&& Platform::IsTranslateProviderAvailable()) {
 		return Platform::CreateTranslateProvider();
 	}
-	return CreateMTProtoTranslateProvider(session);
+	return CreateCustomTranslateProvider(session);
 }
 
 TranslateProviderRequest PrepareTranslateProviderRequest(

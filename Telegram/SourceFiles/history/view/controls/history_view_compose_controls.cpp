@@ -100,6 +100,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/editor/iv_editor_session.h"
 #include "iv/iv_rich_page.h"
 #include "lang/lang_keys.h"
+#include "lang/translate_custom_provider.h"
 #include "main/session/send_as_peers.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
@@ -125,6 +126,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/dropdown_menu.h"
+#include "ui/widgets/popup_menu.h"
 #include "ui/click_handler.h"
 #include "ui/color_int_conversion.h"
 #include "ui/item_text_options.h"
@@ -143,6 +145,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_credits.h"
 #include "styles/style_iv.h"
 #include "styles/style_layers.h"
+#include "styles/style_menu_icons.h"
 
 namespace HistoryView {
 namespace {
@@ -3042,6 +3045,7 @@ void ComposeControls::init() {
 	}
 
 	initLikeButton();
+	initAutoTranslateToggle();
 
 	_wrap->sizeValue(
 	) | rpl::on_next([=](QSize size) {
@@ -5334,6 +5338,192 @@ void ComposeControls::finishAnimating() {
 	_voiceRecordBar->finishAnimating();
 }
 
+void ComposeControls::initAutoTranslateToggle() {
+	_autoTranslateToggle = Ui::CreateChild<Ui::AbstractButton>(_wrap.get());
+	const auto btn = _autoTranslateToggle;
+	btn->setAcceptBoth(true);
+	btn->setPointerCursor(true);
+
+	const auto refreshButton = [=] {
+		const auto enabled = Ui::GetCustomAutoTranslateOutgoing();
+		const auto badge = Ui::GetCustomOutgoingTargetLangBadge();
+		const auto langName = Ui::GetCustomOutgoingTargetLangName();
+		const auto h = _st.attach.height;
+		const auto w = enabled
+			? (badge.size() >= 4 ? 68 : 58)
+			: 38;
+		const auto sizeChanged = (btn->width() != w || btn->height() != h);
+		if (sizeChanged) {
+			btn->resize(w, h);
+		}
+		btn->setToolTip(enabled
+			? u"KovxGram • Always Translate My Messages: ON (%1)\n"
+			  "Left-click to turn OFF • Right-click for language & engine"_q.arg(langName)
+			: u"KovxGram • Always Translate My Messages: OFF\n"
+			  "Left-click to turn ON • Right-click for language & engine"_q);
+		btn->update();
+		if (sizeChanged && !_wrap->size().isEmpty()) {
+			updateControlsGeometry(_wrap->size());
+		}
+	};
+
+	rpl::combine(
+		Ui::CustomAutoTranslateOutgoingValue(),
+		Ui::CustomOutgoingTargetLangIndexValue()
+	) | rpl::on_next([=](bool, int) {
+		refreshButton();
+	}, btn->lifetime());
+
+	btn->paintRequest() | rpl::on_next([=] {
+		auto p = QPainter(btn);
+		PainterHighQualityEnabler hq(p);
+
+		const auto enabled = Ui::GetCustomAutoTranslateOutgoing();
+		const auto over = btn->isOver();
+		const auto w = btn->width();
+		const auto h = btn->height();
+		const auto pillRect = QRectF(2, 9, w - 4, h - 18);
+		const auto radius = pillRect.height() / 2.0;
+
+		if (enabled) {
+			auto fill = st::windowBgActive->c;
+			fill.setAlpha(over ? 58 : 36);
+			auto border = st::windowActiveTextFg->c;
+			border.setAlpha(over ? 175 : 120);
+			p.setBrush(fill);
+			p.setPen(QPen(border, 1.2));
+			p.drawRoundedRect(pillRect, radius, radius);
+
+			const auto iconSize = st::historyTranslateIcon.size();
+			const auto iconX = 8;
+			const auto iconY = (h - iconSize.height()) / 2;
+			st::historyTranslateIcon.paint(p, iconX, iconY, w);
+
+			auto font = st::semiboldFont->f;
+			font.setPixelSize(10);
+			p.setFont(font);
+			p.setPen(st::windowActiveTextFg->c);
+			const auto badge = Ui::GetCustomOutgoingTargetLangBadge();
+			const auto textRect = QRect(
+				iconX + iconSize.width() + 2,
+				0,
+				w - (iconX + iconSize.width() + 7),
+				h);
+			p.drawText(textRect, Qt::AlignCenter, badge);
+		} else {
+			if (over) {
+				auto hoverFill = st::windowBgOver->c;
+				hoverFill.setAlpha(155);
+				p.setBrush(hoverFill);
+				p.setPen(Qt::NoPen);
+				p.drawRoundedRect(pillRect, radius, radius);
+			}
+			const auto iconSize = st::menuIconTranslate.size();
+			const auto iconX = (w - iconSize.width()) / 2;
+			const auto iconY = (h - iconSize.height()) / 2;
+			st::menuIconTranslate.paint(
+				p,
+				iconX,
+				iconY,
+				w,
+				over ? st::historyComposeIconFgOver->c : st::historyComposeIconFg->c);
+		}
+	}, btn->lifetime());
+
+	btn->addClickHandler([=](Qt::MouseButton button) {
+		if (button == Qt::RightButton) {
+			showAutoTranslateMenu();
+			return;
+		}
+		if (button == Qt::LeftButton) {
+			const auto next = !Ui::GetCustomAutoTranslateOutgoing();
+			Ui::SetCustomAutoTranslateOutgoing(next);
+			_show->showToast(next
+				? u"Always Translate my messages: ON (%1)"_q.arg(
+					Ui::GetCustomOutgoingTargetLangName())
+				: u"Always Translate my messages: OFF"_q);
+		}
+	});
+
+	refreshButton();
+	btn->show();
+}
+
+void ComposeControls::showAutoTranslateMenu() {
+	if (!_autoTranslateToggle) {
+		return;
+	}
+	_autoTranslateMenu = base::make_unique_q<Ui::PopupMenu>(
+		_wrap.get(),
+		st::popupMenuWithIcons);
+
+	const auto outgoingOn = Ui::GetCustomAutoTranslateOutgoing();
+	_autoTranslateMenu->addAction(
+		(outgoingOn ? u"✓  "_q : u"    "_q) + u"Always Translate My Messages"_q,
+		[=] {
+			Ui::SetCustomAutoTranslateOutgoing(!outgoingOn);
+		},
+		&st::menuIconTranslate);
+
+	auto langSubmenu = std::make_unique<Ui::PopupMenu>(
+		_wrap.get(),
+		st::popupMenuWithIcons);
+	const auto currentLangIdx = Ui::GetCustomOutgoingTargetLangIndex();
+	const auto &langOpts = Ui::CustomOutgoingLangOptions();
+	for (auto i = 0; i != int(langOpts.size()); ++i) {
+		const auto selected = (i == currentLangIdx);
+		langSubmenu->addAction(
+			(selected ? u"✓  "_q : u"    "_q) + langOpts[i].displayName,
+			[=] {
+				Ui::SetCustomOutgoingTargetLangIndex(i);
+				if (!Ui::GetCustomAutoTranslateOutgoing()) {
+					Ui::SetCustomAutoTranslateOutgoing(true);
+				}
+			});
+	}
+	_autoTranslateMenu->addAction(
+		u"Target Language: %1"_q.arg(Ui::GetCustomOutgoingTargetLangBadge()),
+		std::move(langSubmenu),
+		&st::menuIconTranslate);
+
+	_autoTranslateMenu->addSeparator();
+
+	const auto incomingOn = Core::App().settings().translateChatEnabled()
+		&& Ui::GetCustomAutoTranslateImmediate();
+	_autoTranslateMenu->addAction(
+		(incomingOn ? u"✓  "_q : u"    "_q) + u"Auto-Translate Incoming Chats"_q,
+		[=] {
+			const auto next = !incomingOn;
+			if (next && !Core::App().settings().translateChatEnabled()) {
+				Core::App().settings().setTranslateChatEnabled(true);
+				Core::App().saveSettingsDelayed();
+			}
+			Ui::SetCustomAutoTranslateImmediate(next);
+		});
+
+	auto engineSubmenu = std::make_unique<Ui::PopupMenu>(
+		_wrap.get(),
+		st::popupMenuWithIcons);
+	const auto currentEngine = Ui::GetCustomTranslateEngine();
+	for (auto i = 0; i <= int(Ui::CustomTranslateEngine::Telegram); ++i) {
+		const auto eng = static_cast<Ui::CustomTranslateEngine>(i);
+		const auto selected = (eng == currentEngine);
+		engineSubmenu->addAction(
+			(selected ? u"✓  "_q : u"    "_q) + Ui::CustomTranslateEngineName(eng),
+			[=] {
+				Ui::SetCustomTranslateEngine(eng);
+			});
+	}
+	_autoTranslateMenu->addAction(
+		u"Engine: %1"_q.arg(Ui::CustomTranslateEngineName(currentEngine)),
+		std::move(engineSubmenu));
+
+	_autoTranslateMenu->setForcedOrigin(Ui::PanelAnimation::Origin::BottomRight);
+	_autoTranslateMenu->popup(
+		_autoTranslateToggle->mapToGlobal(
+			QPoint(_autoTranslateToggle->width(), 0)));
+}
+
 void ComposeControls::updateControlsGeometry(QSize size) {
 	// (_commentsShown) (_attachToggle|_replaceMedia) (_sendAs) -- _inlineResults ------ _tabbedPanel -- _fieldBarCancel (_starsReaction)
 	// (_attachDocument|_attachPhoto) _field (_ttlInfo) (_scheduled) (_silent|_botCommandStart) _tabbedSelectorToggle _send
@@ -5359,6 +5549,9 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		- (_tabbedSelectorToggle->isHidden()
 			? 0
 			: _tabbedSelectorToggle->width())
+		- ((_autoTranslateToggle && !_autoTranslateToggle->isHidden())
+			? _autoTranslateToggle->width()
+			: 0)
 		- (_likeShown ? _like->width() : 0)
 		- (_botCommandShown ? _botCommandStart->width() : 0)
 		- ((_silent && !_silent->isHidden()) ? _silent->width() : 0)
@@ -5446,6 +5639,12 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 	_tabbedSelectorToggle->moveToRight(right, buttonsTop);
 	if (!_tabbedSelectorToggle->isHidden()) {
 		right += _tabbedSelectorToggle->width();
+	}
+	if (_autoTranslateToggle) {
+		_autoTranslateToggle->moveToRight(right, buttonsTop);
+		if (!_autoTranslateToggle->isHidden()) {
+			right += _autoTranslateToggle->width();
+		}
 	}
 	if (_like) {
 		using Type = Controls::WriteRestrictionType;
@@ -5554,6 +5753,12 @@ void ComposeControls::updateControlsVisibility() {
 	}
 	if (_starsReaction) {
 		_starsReaction->show();
+	}
+	if (_autoTranslateToggle) {
+		_autoTranslateToggle->setVisible(
+			!_recording.current()
+			&& (_fieldDisabled == nullptr)
+			&& !_tabbedSelectorToggle->isHidden());
 	}
 	updateAiButtonVisibility();
 	updateSendAsFileVisibility();

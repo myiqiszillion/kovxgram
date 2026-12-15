@@ -71,6 +71,7 @@ struct ResultSelected;
 
 namespace Ui {
 class AbstractButton;
+class PopupMenu;
 class SendButton;
 class IconButton;
 class RoundButton;
@@ -394,6 +395,8 @@ private:
 	void initVoiceRecordBar();
 	void initKeyHandler();
 	void initLikeButton();
+	void initAutoTranslateToggle();
+	void showAutoTranslateMenu();
 	void initEditStarsButton();
 	void initAiButton();
 	void updateControlsParents();
@@ -615,6 +618,8 @@ private:
 	std::unique_ptr<Ui::RpWidget> _starEffectsCanvas;
 	std::unique_ptr<Ui::IconButton> _replaceMedia;
 	const not_null<Ui::EmojiButton*> _tabbedSelectorToggle;
+	Ui::AbstractButton *_autoTranslateToggle = nullptr;
+	base::unique_qptr<Ui::PopupMenu> _autoTranslateMenu;
 	rpl::variable<QString> _fieldCustomPlaceholder;
 	QPointer<QWidget> _pasteToastParent;
 	ChatHelpers::RichPasteOfferThrottle _richPasteOfferThrottle;

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_transcribes.h"
 #include "apiwrap.h"
+#include "boxes/translate_box.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "data/data_changes.h"
@@ -22,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "iv/iv_rich_page.h"
+#include "lang/translate_custom_provider.h"
 #include "lang/translate_provider.h"
 #include "main/main_session.h"
 #include "spellcheck/platform/platform_language.h"
@@ -30,7 +32,7 @@ namespace HistoryView {
 namespace {
 
 constexpr auto kEnoughForRecognition = 10;
-constexpr auto kEnoughForTranslation = 6;
+constexpr auto kEnoughForTranslation = 5;
 constexpr auto kMaxCheckInBunch = 100;
 constexpr auto kRequestLengthLimit = 24 * 1024;
 constexpr auto kRequestCountLimit = 20;
@@ -54,20 +56,7 @@ void TranslateTracker::setup() {
 	const auto peer = _history->peer;
 	peer->updateFull();
 
-	const auto channel = peer->asChannel();
-	auto autoTranslationValue = (channel
-		? (channel->flagsValue() | rpl::type_erased)
-		: rpl::single(Data::Flags<ChannelDataFlags>::Change({}, {}))
-		) | rpl::map([=](Data::Flags<ChannelDataFlags>::Change data) {
-		return (data.value & ChannelDataFlag::AutoTranslation);
-	}) | rpl::distinct_until_changed();
-
-	using namespace rpl::mappers;
-	_trackingLanguage = rpl::combine(
-		Core::App().settings().translateChatEnabledValue(),
-		Data::AmPremiumValue(&_history->session()),
-		std::move(autoTranslationValue),
-		_1 && (_2 || _3));
+	_trackingLanguage = Core::App().settings().translateChatEnabledValue();
 	_trackingLanguage.value() | rpl::on_next([=](bool tracking) {
 		_trackingLifetime.destroy();
 		if (tracking) {
@@ -77,6 +66,12 @@ void TranslateTracker::setup() {
 		} else {
 			checkRecognized({});
 			stopAndRevert();
+		}
+	}, _lifetime);
+	Ui::CustomAutoTranslateImmediateValue(
+	) | rpl::skip(1) | rpl::on_next([=](bool enabled) {
+		if (enabled) {
+			maybeAutoTranslate();
 		}
 	}, _lifetime);
 }
@@ -481,11 +476,32 @@ void TranslateTracker::trackTranslationDisabled() {
 		PeerFlag::TranslationDisabled
 	) | rpl::skip(1) | rpl::on_next([=] {
 		using TranslationFlag = PeerData::TranslationFlag;
-		if (_history->peer->translationFlag() == TranslationFlag::Disabled
-			&& _history->translatedTo()) {
+		const auto flag = _history->peer->translationFlag();
+		if (flag == TranslationFlag::Disabled && _history->translatedTo()) {
 			stopAndRevert();
+		} else if (flag == TranslationFlag::Enabled) {
+			maybeAutoTranslate();
 		}
 	}, _trackingLifetime);
+}
+
+void TranslateTracker::maybeAutoTranslate() {
+	if (_autoTriggered
+		|| !_trackingLanguage.current()
+		|| !Ui::GetCustomAutoTranslateImmediate()
+		|| _history->translatedTo()
+		|| !_history->translateOfferedFrom()
+		|| (_history->peer->translationFlag()
+			!= PeerData::TranslationFlag::Enabled)) {
+		return;
+	}
+	if (const auto to = Ui::ChooseTranslateTo(_history)) {
+		_autoTriggered = true;
+		_history->translateTo(to);
+		if (const auto migrated = _history->migrateFrom()) {
+			migrated->translateTo(to);
+		}
+	}
 }
 
 void TranslateTracker::checkRecognized() {
@@ -510,19 +526,18 @@ void TranslateTracker::checkRecognized(const std::vector<LanguageId> &skip) {
 	constexpr auto p = &flat_multi_map_pair_type<LanguageId, int>::second;
 	const auto threshold = (count > kEnoughForRecognition)
 		? (count * kEnoughForTranslation / kEnoughForRecognition)
-		: _allLoaded
-		? std::min(count, kEnoughForTranslation)
-		: kEnoughForTranslation;
+		: std::max(1, (count + 1) / 2);
 	const auto translatable = ranges::accumulate(
 		languages,
 		0,
 		ranges::plus(),
 		p);
-	if (count < kEnoughForTranslation) {
-		// Don't change offer by small amount of messages.
+	if (count < 1) {
+		// No messages yet.
 	} else if (translatable >= threshold) {
 		_history->translateOfferFrom(
 			ranges::max_element(languages, ranges::less(), p)->first);
+		maybeAutoTranslate();
 	} else {
 		_history->translateOfferFrom({});
 	}

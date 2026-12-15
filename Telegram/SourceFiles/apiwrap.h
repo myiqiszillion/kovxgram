@@ -462,6 +462,11 @@ public:
 		std::optional<MsgId> localMessageId = std::nullopt,
 		Fn<void(bool)> finished = nullptr,
 		bool commandOnly = false);
+	void sendMessageDirect(
+		MessageToSend &&message,
+		std::optional<MsgId> localMessageId = std::nullopt,
+		Fn<void(bool)> finished = nullptr,
+		bool commandOnly = false);
 	void sendBotStart(
 		std::shared_ptr<Ui::Show> show,
 		not_null<UserData*> bot,

@@ -55,9 +55,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/add_contact_box.h"
 #include "boxes/premium_limits_box.h"
 #include "boxes/sticker_set_box.h"
+#include "boxes/translate_box.h"
 #include "chat_helpers/message_field.h"
 #include "core/application.h"
 #include "core/core_cloud_password.h"
+#include "lang/translate_custom_provider.h"
+#include "spellcheck/platform/platform_language.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
 #include "data/components/ephemeral_messages.h"
@@ -4994,6 +4997,60 @@ void ApiWrap::sendRichMessage(
 }
 
 void ApiWrap::sendMessage(
+		MessageToSend &&message,
+		std::optional<MsgId> localMessageId,
+		Fn<void(bool)> finished,
+		bool commandOnly) {
+	const auto &rawText = message.textWithTags.text;
+	const auto trimmed = rawText.trimmed();
+	if (!commandOnly
+		&& Ui::GetCustomAutoTranslateOutgoing()
+		&& !trimmed.isEmpty()
+		&& !trimmed.startsWith(QChar('/'))
+		&& !Ui::SkipTranslate(TextWithEntities{ trimmed })) {
+		const auto history = message.action.history;
+		const auto targetCode = Ui::GetCustomOutgoingTargetLangCode();
+		auto targetLang = LanguageId();
+		if (targetCode == u"auto"_q) {
+			targetLang = history->translateOfferedFrom();
+			if (!targetLang.known()) {
+				targetLang = LanguageId::FromName(u"en"_q);
+			}
+		} else {
+			targetLang = LanguageId::FromName(targetCode);
+		}
+		const auto detected = Platform::Language::Recognize(trimmed);
+		if (targetLang.known()
+			&& (!detected.known() || detected != targetLang)) {
+			auto msgPtr = std::make_shared<MessageToSend>(std::move(message));
+			auto donePtr = std::make_shared<Fn<void(bool)>>(std::move(finished));
+			Ui::TranslateOutgoingText(
+				_session,
+				rawText,
+				targetLang,
+				crl::guard(_session, [=, this](std::optional<QString> translated) {
+					if (translated.has_value()
+						&& !translated->trimmed().isEmpty()) {
+						msgPtr->textWithTags.text = *translated;
+						msgPtr->textWithTags.tags.clear();
+					}
+					sendMessageDirect(
+						std::move(*msgPtr),
+						localMessageId,
+						std::move(*donePtr),
+						commandOnly);
+				}));
+			return;
+		}
+	}
+	sendMessageDirect(
+		std::move(message),
+		localMessageId,
+		std::move(finished),
+		commandOnly);
+}
+
+void ApiWrap::sendMessageDirect(
 		MessageToSend &&message,
 		std::optional<MsgId> localMessageId,
 		Fn<void(bool)> finished,

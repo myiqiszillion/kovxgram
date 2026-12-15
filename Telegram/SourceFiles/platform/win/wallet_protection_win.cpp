@@ -70,7 +70,7 @@ constexpr auto kCredentialIdSize = 16;
 constexpr auto kChallengeSize = 32;
 constexpr char kWrapLabel[] = "tdesktop-wallet-vault/windows-hello-wrap/v1";
 constexpr auto kCredentialPrefix
-	= std::wstring_view(L"TelegramDesktop.WalletVault.");
+	= std::wstring_view(L"KovxGram.WalletVault.");
 constexpr auto kPromptFocusInterval = crl::time(100);
 constexpr auto kPromptFocusAttempts = 50;
 
